@@ -163,7 +163,7 @@ The bundled `example.com` URL is intentionally tiny and may score below the defa
 
 Site profiles are read from `./config` by default; set `AGENTWEB2MD_CONFIG_DIR` to use another writable profile directory. Baselines and checkpoints are stored under `./.agentweb2md`; set `AGENTWEB2MD_STATE_DIR` to move that local state.
 
-Extraction and quality commands return a non-zero exit status when discovery is empty, an item fails, or the quality gate fails, so an agent or CI job can stop reliably. HTTP responses are capped at 25 MiB by default; adjust the positive `rate_limit.max_response_bytes` value only for reviewed sites that need it.
+The extraction command returns a non-zero exit status when discovery is empty or an item fails. Run `agentweb2md-quality` separately: it returns non-zero when the quality gate fails, including missing local files or a page with no body content, even if other pages lift the average score. A passing score still requires representative content review. HTTP responses are capped at 25 MiB by default; adjust the positive `rate_limit.max_response_bytes` value only for reviewed sites that need it.
 
 ## Responsible use
 

@@ -2602,6 +2602,7 @@ def _fetch_url_list(config, disc):
     skip_list_pages = disc.get("skip_list_pages", True)
     buckets = {}
     seen = set()
+    accepted = 0
     for item in raw_items:
         entry = {"url": item} if isinstance(item, str) else dict(item)
         url = entry.get("url", "")
@@ -2623,7 +2624,8 @@ def _fetch_url_list(config, disc):
             continue
         buckets.setdefault(category, [])
         buckets[category].append({"id": full, "name": name, "name_zhCN": name, "url": full})
-        if max_pages and len(seen) >= max_pages:
+        accepted += 1
+        if max_pages and accepted >= max_pages:
             break
     return {
         "productTypeList": [

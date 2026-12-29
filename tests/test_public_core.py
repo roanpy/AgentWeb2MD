@@ -28,7 +28,7 @@ from discovery_controls import apply_discovery_controls
 from http_utils import ResponseTooLarge
 from init_site import _infer_url_patterns
 from library_docs import write_standard_docs
-from quality_report import build_report
+from quality_report import _local_destination, _markdown_links, build_report, empty_heading_issues
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -98,6 +98,56 @@ def test_quality_report_scores_markdown(tmp_path):
     assert report["files_scored"] == 1
     assert report["site_score"] > 0
     json.dumps(report)
+
+
+def test_quality_report_checks_generic_local_links_and_ignores_remote(tmp_path):
+    (tmp_path / "ok.txt").write_text("ok", encoding="utf-8")
+    page = tmp_path / "page.md"
+    page.write_text(
+        "# Example\n\n" + "Useful text. " * 30
+        + "\n\n[ok](ok.txt) [missing](missing.txt) [remote](https://example.com/x)\n"
+        + "![remote](https://example.com/image.jpg) ![missing](missing.jpg)",
+        encoding="utf-8",
+    )
+
+    report = build_report(str(tmp_path), site="generic")
+
+    item = report["per_file"][0]
+    assert "broken-resource x1" in item["issues"]
+    assert "broken-image x1" in item["issues"]
+    assert item["resource_count"] == 2
+    assert item["image_count"] == 2
+
+
+def test_same_level_heading_closes_empty_section():
+    issues = empty_heading_issues(["# A", "", "## Empty", "", "## Filled", "", "body"])
+
+    assert "empty-section:Empty" in issues
+    assert "empty-section:Filled" not in issues
+
+
+def test_quality_report_link_parser_handles_parentheses_and_angle_destinations():
+    text = r'[a](assets/a(b).pdf) [b](<assets/a b.pdf>) ![c](assets/a\(c\).png)'
+
+    assert _markdown_links(text) == ["assets/a(b).pdf", "assets/a b.pdf"]
+    assert _markdown_links(text, image=True) == [r"assets/a\(c\).png"]
+
+
+def test_quality_report_ignores_malformed_remote_uri_without_crashing():
+    assert _local_destination("https://[bad/x.png") is None
+
+
+def test_quality_verdict_rejects_empty_content_even_with_high_average(tmp_path):
+    (tmp_path / "good.md").write_text("# Good\n\n" + "content " * 200, encoding="utf-8")
+    (tmp_path / "empty.md").write_text("# Heading only\n", encoding="utf-8")
+    (tmp_path / "raw.md").write_text("# Raw\n\n" + "content " * 200 + "\n<div>raw</div>", encoding="utf-8")
+
+    report = build_report(str(tmp_path), site="generic")
+
+    assert report["site_score"] >= 70
+    assert report["agent_verdict"]["ok"] is False
+    assert "empty-content" in report["agent_verdict"]["reasons"]
+    assert "raw-html" not in report["agent_verdict"]["reasons"]
 
 
 def test_automatic_discovery_stays_on_origin():

@@ -163,7 +163,7 @@ Agent 必须阅读代表性 Markdown 和 `_quality_report.md`。分数通过不�
 
 默认从 `./config` 读取站点配置；可通过 `AGENTWEB2MD_CONFIG_DIR` 指定其他可写配置目录。基线和断点状态默认写入 `./.agentweb2md`；可通过 `AGENTWEB2MD_STATE_DIR` 修改位置。
 
-发现结果为空、任一页面失败或质量门禁失败时，提取与质量命令都会返回非零状态，Agent 和 CI 可以据此可靠停止。单次 HTTP 响应默认限制为 25 MiB；只有审查确认确有需要时，才应提高正数配置 `rate_limit.max_response_bytes`。
+发现结果为空或任一页面失败时，提取命令返回非零状态。随后单独运行 `agentweb2md-quality`：质量门禁失败时返回非零状态；即使其他页面抬高了平均分，本地文件缺失或页面没有正文也会阻止通过。分数通过后仍需阅读代表性内容。单次 HTTP 响应默认限制为 25 MiB；只有审查确认确有需要时，才应提高正数配置 `rate_limit.max_response_bytes`。
 
 ## 使用边界
 

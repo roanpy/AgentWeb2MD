@@ -4,6 +4,7 @@ import json
 import os
 import re
 from datetime import datetime
+from urllib.parse import unquote, urlsplit
 
 from resources_output import load_resource_summary
 from specs_output import load_spec_summary
@@ -25,6 +26,7 @@ SKIP_NAMES = {
 POLLUTION = [
     "产品资讯", "其他产品", "正在加载", "请稍候", "显示更多",
 ]
+_LINK_START_RE = re.compile(r'(?P<image>!)?\[[^\]]*\]\(')
 
 
 def now_iso():
@@ -40,12 +42,71 @@ def iter_md_files(output_root):
             yield os.path.join(root, name)
 
 
+def _local_destination(destination):
+    """Return a local path destination, or None for URLs/anchors/data refs."""
+    destination = destination.strip()
+    if not destination or destination.startswith("#") or destination.startswith("//"):
+        return None
+    if re.match(r"^[A-Za-z][A-Za-z0-9+.-]*:", destination):
+        return None
+    try:
+        parsed = urlsplit(destination)
+    except ValueError:
+        return None
+    if parsed.scheme or parsed.netloc:
+        return None
+    return re.sub(r'\\([\\()])', r'\1', unquote(parsed.path))
+
+
+def _markdown_links(text, image=False):
+    """Extract simple Markdown destinations, including balanced parentheses."""
+    links = []
+    for match in _LINK_START_RE.finditer(text):
+        if bool(match.group("image")) != image:
+            continue
+        pos = match.end()
+        while pos < len(text) and text[pos].isspace():
+            pos += 1
+        if pos >= len(text):
+            continue
+        if text[pos] == "<":
+            end = text.find(">", pos + 1)
+            if end < 0:
+                continue
+            destination = text[pos + 1:end]
+        else:
+            start = pos
+            depth = 0
+            escaped = False
+            while pos < len(text):
+                char = text[pos]
+                if escaped:
+                    escaped = False
+                elif char == "\\":
+                    escaped = True
+                elif char == "(":
+                    depth += 1
+                elif char == ")":
+                    if depth == 0:
+                        break
+                    depth -= 1
+                elif char.isspace() and depth == 0:
+                    break
+                pos += 1
+            destination = text[start:pos]
+        links.append(destination)
+    return links
+
+
 def image_issues(md_path, text):
     issues = []
     md_dir = os.path.dirname(md_path)
-    refs = re.findall(r'!\[[^\]]*\]\(([^)]+)\)', text)
-    local_refs = [r for r in refs if r.startswith("图片/")]
-    missing = [r for r in set(local_refs) if not os.path.exists(os.path.join(md_dir, r))]
+    refs = _markdown_links(text, image=True)
+    local_refs = [r for r in refs if _local_destination(r) is not None]
+    missing = [
+        r for r in set(local_refs)
+        if not os.path.exists(os.path.normpath(os.path.join(md_dir, _local_destination(r))))
+    ]
     if missing:
         issues.append(f"broken-image x{len(missing)}")
     if not refs:
@@ -56,9 +117,12 @@ def image_issues(md_path, text):
 def resource_issues(md_path, text):
     issues = []
     md_dir = os.path.dirname(md_path)
-    refs = re.findall(r'(?<!!)\[[^\]]*\]\(([^)]+)\)', text)
-    local_refs = [r for r in refs if r.startswith("资料/") or r.startswith("../资料/")]
-    missing = [r for r in set(local_refs) if not os.path.exists(os.path.normpath(os.path.join(md_dir, r)))]
+    refs = _markdown_links(text, image=False)
+    local_refs = [r for r in refs if _local_destination(r) is not None]
+    missing = [
+        r for r in set(local_refs)
+        if not os.path.exists(os.path.normpath(os.path.join(md_dir, _local_destination(r))))
+    ]
     if missing:
         issues.append(f"broken-resource x{len(missing)}")
     return issues, len(local_refs)
@@ -71,10 +135,8 @@ def empty_heading_issues(lines):
         if not match:
             continue
         level = len(match.group(1))
-        # Walk forward: is there any non-heading content before the next
-        # heading at a STRICTLY higher level (parent closes)? If yes, not empty.
-        # Same-level and deeper headings are part of this section's subtree;
-        # their body content counts as content for this heading too.
+        # Walk forward until a same-level/parent heading closes this section.
+        # Deeper headings remain in the section's subtree.
         j = i + 1
         has_content = False
         while j < len(lines):
@@ -84,9 +146,9 @@ def empty_heading_issues(lines):
                 continue
             next_heading = re.match(r'^(#{1,6})\s+', s)
             if next_heading:
-                if len(next_heading.group(1)) < level:
+                if len(next_heading.group(1)) <= level:
                     break
-                # same level or deeper — keep scanning for content under it
+                # A deeper heading is part of this section's subtree.
                 j += 1
                 continue
             has_content = True
@@ -128,6 +190,10 @@ def score_file(md_path, output_root):
     if "<div" in text or "<span" in text:
         issues.append("raw-html")
     word_count = len(re.findall(r'[\w\u4e00-\u9fff]+', text))
+    content_word_count = len(re.findall(
+        r'[\w\u4e00-\u9fff]+',
+        "\n".join(line for line in lines if not re.match(r'^#{1,6}\s+', line.strip())),
+    ))
     heading_count = len(re.findall(r'^#{1,6}\s+', text, re.MULTILINE))
     if word_count < 120:
         issues.append("too-short")
@@ -141,6 +207,7 @@ def score_file(md_path, output_root):
         "score": max(0, score),
         "issues": issues,
         "word_count": word_count,
+        "content_word_count": content_word_count,
         "heading_count": heading_count,
         "image_count": image_count,
         "resource_count": resource_count,
@@ -182,6 +249,8 @@ def agent_verdict(report):
         reasons.append("broken-image")
     if "broken-resource" in issue_text:
         reasons.append("broken-resource")
+    if any(item.get("content_word_count", item.get("word_count", 0)) <= 0 for item in report.get("per_file", [])):
+        reasons.append("empty-content")
     expectations = report.get("expectations", {})
     if expectations.get("specs") and report.get("spec_summary", {}).get("pages_with_specs", 0) <= 0:
         reasons.append("missing-expected-specs")

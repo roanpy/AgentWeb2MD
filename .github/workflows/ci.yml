@@ -53,9 +53,23 @@ jobs:
           python - <<'PY'
           from agentweb2md_paths import site_config_dir
           from extract_generic import load_config
+          import json
+          from pathlib import Path
+          import subprocess
+          import tempfile
 
           config_dir = site_config_dir("generic")
           assert load_config(str(config_dir / "common.json"), page_type="product")["site_id"] == "generic"
+          with tempfile.TemporaryDirectory() as output:
+              page = Path(output) / "sample.md"
+              page.write_text("# Sample\n\n" + "content " * 150 + "\n![image](assets/missing.png)\n", encoding="utf-8")
+              result = subprocess.run(
+                  ["agentweb2md-quality", "--output-root", output, "--json"],
+                  capture_output=True, text=True, timeout=30,
+              )
+              report = json.loads(result.stdout)
+              assert result.returncode == 1, result
+              assert "broken-image" in report["agent_verdict"]["reasons"], report
           PY
 
   security:
